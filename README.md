@@ -473,32 +473,122 @@ verdict analyze --input results/run2.csv --label 1.0.1
 
 ### 4.13 Copilot chat (MCP)
 
-Verdict can run as an MCP server, so you can ask Copilot in plain language:
+Verdict has a built-in MCP server, so Copilot can use Verdict for you. You ask in plain language and Copilot runs the real commands:
 
-- "Run tests/checkout.js against localhost:8080 and compare it to the baseline"
-- "Show the trend for POST /checkout as an HTML report and open it"
+- "Run doctor and tell me if anything is missing"
+- "Analyze results/run2.json with label 1.0.1 and explain the result"
 - "Why did the last run fail?"
+- "Generate a trend HTML report for POST /checkout and open it"
+- "Show the baseline history"
+- "Run tests/checkout.js against http://localhost:8080 and compare it to the baseline"
 - "Promote the last run as the new baseline"
 
-**Copilot CLI** (once per machine):
+You don't start the server yourself: Copilot starts `verdict mcp` in the background when it needs it.
+
+#### Before you start
+
+1. Verdict is installed and `verdict --version` works in a terminal ([Install](#1-install)).
+2. Your project has a workspace (`verdict init`) and, ideally, a baseline ([Quick start](#2-quick-start-5-minutes)).
+3. You have Copilot: the **Copilot CLI** (`copilot`) or **VS Code** with GitHub Copilot Chat.
+
+#### Option A: Copilot CLI
+
+**1. Register the server.** Do this once per machine:
 
 ```bash
 copilot mcp add verdict -- verdict mcp
+copilot mcp get verdict          # shows: Command: verdict mcp
 ```
 
-**VS Code**: add `.vscode/mcp.json` to the project:
+**2. Start Copilot from your project folder**, the one that contains `.verdict/`:
+
+```bash
+cd ~/projects/checkout-service
+export GRAFANA_TOKEN=...         # only if you use Grafana scenario mode
+copilot
+```
+
+**3. Check it's connected.** Inside Copilot, type:
+
+```
+/mcp list
+```
+
+`verdict` should show as **connected**. `/mcp get verdict` lists its 17 tools.
+
+**4. Ask a question:** "Run verdict doctor and summarize the result."
+
+Notes:
+- Verdict works on the project in the folder where Copilot was started. To always use one project, register it with a fixed workspace instead:
+  `copilot mcp add verdict -- verdict mcp --workspace /full/path/to/project`
+- The server inherits your terminal's environment, so `GRAFANA_TOKEN` must be exported **before** you start `copilot`. Don't put the token in the MCP config file.
+- After changing the config, run `/mcp reload` or restart Copilot.
+
+#### Option B: VS Code
+
+**1.** Create `.vscode/mcp.json` in the project. You can commit it so the whole team gets it:
 
 ```json
 {
   "servers": {
-    "verdict": { "type": "stdio", "command": "verdict", "args": ["mcp"], "cwd": "${workspaceFolder}" }
+    "verdict": {
+      "type": "stdio",
+      "command": "verdict",
+      "args": ["mcp"],
+      "cwd": "${workspaceFolder}"
+    }
   }
 }
 ```
 
-- Copilot can then run every command above: init, doctor, analyze, trend, report render, baseline show/history/promote, config, scenario, and start load tests.
-- **Safety:** load tests can only target hosts listed in `mcp.allowedTargets` (default: `localhost`, `127.0.0.1`). To add one: `verdict config set 'mcp.allowedTargets=["localhost","staging.example.com"]'`.
-- Baseline promotion asks for confirmation.
+**2.** VS Code shows a **Start** button above the `verdict` entry in that file. Click it, or open the Command Palette and run **MCP: List Servers** → `verdict` → **Start**.
+
+**3.** Open Copilot Chat in **Agent** mode. Click the tools icon and check that the Verdict tools are listed and ticked.
+
+**4.** Ask: "Run verdict doctor and summarize the result."
+
+Notes:
+- If VS Code says it can't find `verdict`, it was probably opened from the Dock and doesn't see your shell's PATH. Use the full path in `"command"`: `/opt/homebrew/bin/verdict` (Apple Silicon) or `/usr/local/bin/verdict` (Intel). Run `which verdict` to see yours.
+- For Grafana, add `"env": { "GRAFANA_TOKEN": "${input:grafanaToken}" }` and an `"inputs"` entry so VS Code asks for the token instead of saving it in the file. Or start VS Code from a terminal where it's exported: `code .`.
+
+#### Running load tests from chat
+
+`run_load_test` starts k6 (`.js`) or JMeter (`.jmx`) for you, and it is locked down:
+
+- **Only allowed hosts.** The target URL and every host written in the script must be in `mcp.allowedTargets`. The default is `localhost` and `127.0.0.1`. To allow another host:
+  ```bash
+  verdict config set 'mcp.allowedTargets=["localhost","staging.example.com"]'
+  ```
+  Entries can be `host`, `host:port` or `*.domain`. Copilot can't add hosts on its own; it asks you.
+- **The target is passed to your script** as `TARGET`: use `__ENV.TARGET` in k6 or `${__P(target)}` in JMeter.
+- One test runs at a time. A test still running when Copilot disconnects is stopped.
+- Results go to `.verdict/artifacts/<profile>/runs/`, then Copilot analyzes them.
+- If k6/JMeter isn't found, set `VERDICT_K6_BIN` / `VERDICT_JMETER_BIN` to its full path in the server's `env`.
+
+#### What Copilot can do (the 17 tools)
+
+| Tool | Same as |
+|---|---|
+| `init`, `doctor` | `verdict init`, `verdict doctor` |
+| `analyze` | `verdict analyze`; Copilot then writes the AI summary itself and saves it with `attach_analysis` |
+| `report_render` | `verdict report render` (returns the HTML path to open) |
+| `trend` | `verdict trend` |
+| `baseline_show` / `baseline_list` / `baseline_history` | `verdict baseline show` / `list` / `history` |
+| `baseline_promote` | `verdict baseline promote`; **always asks you to confirm** |
+| `config_get` / `config_set` | `verdict config get` / `set` |
+| `scenario_set` / `scenario_show` | `verdict scenario set` / `show` |
+| `run_load_test` / `get_run_status` / `cancel_run` | start / watch / stop a k6 or JMeter run |
+
+#### If it doesn't work
+
+| Problem | Fix |
+|---|---|
+| `verdict` shows **failed** in `/mcp list` | Run `verdict --version` in a terminal. If that fails, fix the install first. In VS Code, use the full path to `verdict`. |
+| "No .verdict workspace found" | Copilot was started outside your project. `cd` into it and restart Copilot, or register with `--workspace /path`. |
+| Copilot answers without using Verdict | Say it explicitly: "Use the verdict tools to ...". In VS Code, check that Agent mode is on and the tools are ticked. |
+| Old results / an old HTML report | Ask it to regenerate: "Generate a new trend HTML report and open it." |
+| Load test refused | The host isn't in `mcp.allowedTargets` (see above). |
+| Grafana metrics missing in chat runs | The token wasn't in the environment when the server started. Export it, then `/mcp reload`. |
 
 ---
 
